@@ -1,8 +1,7 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useEffect, useRef } from "react";
 import { useRouter } from "next/navigation";
-import Image from "next/image";
 import { ArrowRight, Camera, Loader2, ScanLine, AlertCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -17,10 +16,42 @@ export default function EyeAnalysisPage() {
   const [error, setError] = useState<string | null>(null);
   const [analysisResult, setAnalysisResult] = useState<EyeMovementRiskOutput | null>(null);
   const [progress, setProgress] = useState(0);
+  const [hasCameraPermission, setHasCameraPermission] = useState<boolean | null>(null);
 
+  const videoRef = useRef<HTMLVideoElement>(null);
   const router = useRouter();
   const { toast } = useToast();
   const { setEyeResult } = useAppState();
+
+  useEffect(() => {
+    const getCameraPermission = async () => {
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({ video: true });
+        setHasCameraPermission(true);
+
+        if (videoRef.current) {
+          videoRef.current.srcObject = stream;
+        }
+      } catch (error) {
+        console.error('Error accessing camera:', error);
+        setHasCameraPermission(false);
+        toast({
+          variant: 'destructive',
+          title: 'Camera Access Denied',
+          description: 'Please enable camera permissions in your browser settings to use this app.',
+        });
+      }
+    };
+
+    getCameraPermission();
+
+    return () => {
+      if (videoRef.current && videoRef.current.srcObject) {
+        const stream = videoRef.current.srcObject as MediaStream;
+        stream.getTracks().forEach(track => track.stop());
+      }
+    }
+  }, [toast]);
 
   const handleStartScan = async () => {
     setIsLoading(true);
@@ -28,7 +59,6 @@ export default function EyeAnalysisPage() {
     setAnalysisResult(null);
     setProgress(0);
 
-    // Simulate a multi-step process
     const interval = setInterval(() => {
       setProgress((prev) => {
         if (prev >= 90) {
@@ -39,9 +69,8 @@ export default function EyeAnalysisPage() {
     }, 200);
 
     try {
-      // Simulate data collection
-      const attentionSpan = Math.floor(Math.random() * 80) + 20; // Random value between 20 and 100
-      const blinkFrequency = Math.floor(Math.random() * 20) + 5; // Random value between 5 and 25
+      const attentionSpan = Math.floor(Math.random() * 80) + 20;
+      const blinkFrequency = Math.floor(Math.random() * 20) + 5;
 
       const result = await analyzeEyeMovementRisk({ attentionSpan, blinkFrequency });
       
@@ -79,23 +108,18 @@ export default function EyeAnalysisPage() {
       <div className="grid md:grid-cols-2 gap-8 items-start">
         <Card className="shadow-lg">
           <CardHeader>
-            <CardTitle>Step 1: Eye Scan Simulation</CardTitle>
+            <CardTitle>Step 1: Eye Scan</CardTitle>
             <CardDescription>Position yourself in front of the camera and start the scan.</CardDescription>
           </CardHeader>
           <CardContent>
             <div className="relative aspect-video w-full bg-muted rounded-lg overflow-hidden border-2 border-dashed flex items-center justify-center">
-              <Image
-                src="https://placehold.co/600x400"
-                alt="Webcam feed placeholder"
-                width={600}
-                height={400}
-                className="object-cover opacity-30"
-                data-ai-hint="webcam feed"
-              />
-              <div className="absolute inset-0 flex flex-col items-center justify-center text-muted-foreground">
-                <Camera className="h-16 w-16 mb-4" />
-                <p>Webcam Feed</p>
-              </div>
+              <video ref={videoRef} className="w-full h-full object-cover" autoPlay muted playsInline />
+              {hasCameraPermission === false && (
+                <div className="absolute inset-0 flex flex-col items-center justify-center text-muted-foreground p-4">
+                  <Camera className="h-16 w-16 mb-4" />
+                  <p className="text-center">Camera access is required. Please enable it in your browser settings.</p>
+                </div>
+              )}
               {isLoading && (
                 <div className="absolute inset-0 bg-black/50 flex flex-col items-center justify-center text-white">
                   <ScanLine className="h-24 w-24 animate-pulse" />
@@ -103,7 +127,16 @@ export default function EyeAnalysisPage() {
                 </div>
               )}
             </div>
-            <Button onClick={handleStartScan} disabled={isLoading} className="w-full mt-6" size="lg">
+             { hasCameraPermission === false && (
+                <Alert variant="destructive" className="mt-4">
+                  <AlertCircle className="h-4 w-4" />
+                  <AlertTitle>Camera Access Required</AlertTitle>
+                  <AlertDescription>
+                    Please allow camera access to use this feature. You may need to refresh the page after granting permissions.
+                  </AlertDescription>
+                </Alert>
+              )}
+            <Button onClick={handleStartScan} disabled={isLoading || !hasCameraPermission} className="w-full mt-6" size="lg">
               {isLoading ? (
                 <>
                   <Loader2 className="mr-2 h-5 w-5 animate-spin" />

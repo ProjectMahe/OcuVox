@@ -1,8 +1,8 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useRef, useEffect } from "react";
 import { useRouter } from "next/navigation";
-import { ArrowRight, Loader2, Mic, Upload, AlertCircle } from "lucide-react";
+import { ArrowRight, Loader2, Mic, AlertCircle, Square } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { useToast } from "@/hooks/use-toast";
@@ -16,43 +16,107 @@ export default function VoiceAnalysisPage() {
   const [error, setError] = useState<string | null>(null);
   const [analysisResult, setAnalysisResult] = useState<VoicePatternRiskAssessmentOutput | null>(null);
   const [isRecording, setIsRecording] = useState(false);
+  const [hasMicPermission, setHasMicPermission] = useState<boolean | null>(null);
+
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const audioChunksRef = useRef<Blob[]>([]);
 
   const router = useRouter();
   const { toast } = useToast();
   const { setVoiceResult } = useAppState();
 
-  const handleAnalyze = async () => {
-    setIsLoading(true);
+  useEffect(() => {
+    const getMicPermission = async () => {
+      try {
+        await navigator.mediaDevices.getUserMedia({ audio: true });
+        setHasMicPermission(true);
+      } catch (error) {
+        console.error('Error accessing microphone:', error);
+        setHasMicPermission(false);
+        toast({
+          variant: 'destructive',
+          title: 'Microphone Access Denied',
+          description: 'Please enable microphone permissions in your browser settings.',
+        });
+      }
+    };
+    getMicPermission();
+  }, [toast]);
+
+  const startRecording = async () => {
     setError(null);
     setAnalysisResult(null);
-    setIsRecording(true);
-
-    // Simulate recording for a few seconds
-    setTimeout(async () => {
-      try {
-        // A placeholder for a real audio data URI
-        const audioDataUri = "data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEARKwAAIhYAQACABAAZGF0YQAAAAA=";
-
-        const result = await voicePatternRiskAssessment({ audioDataUri });
-        setAnalysisResult(result);
-        setVoiceResult(result);
-        toast({
-          title: "Analysis Complete",
-          description: "Voice pattern data has been successfully analyzed.",
-        });
-      } catch (err) {
-        const errorMessage = err instanceof Error ? err.message : "An unknown error occurred.";
-        setError(errorMessage);
-        toast({
+    if (!hasMicPermission) {
+       toast({
           variant: "destructive",
-          title: "Analysis Failed",
-          description: errorMessage,
+          title: "Microphone Required",
+          description: "Please grant microphone access to start recording.",
         });
-      } finally {
-        setIsLoading(false);
-        setIsRecording(false);
-      }
-    }, 3000);
+      return;
+    }
+
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      mediaRecorderRef.current = new MediaRecorder(stream);
+      audioChunksRef.current = [];
+
+      mediaRecorderRef.current.ondataavailable = (event) => {
+        audioChunksRef.current.push(event.data);
+      };
+
+      mediaRecorderRef.current.onstop = async () => {
+        setIsLoading(true);
+        const audioBlob = new Blob(audioChunksRef.current, { type: 'audio/wav' });
+        const reader = new FileReader();
+        reader.readAsDataURL(audioBlob);
+        reader.onloadend = async () => {
+          const base64Audio = reader.result as string;
+          try {
+            const result = await voicePatternRiskAssessment({ audioDataUri: base64Audio });
+            setAnalysisResult(result);
+            setVoiceResult(result);
+            toast({
+              title: "Analysis Complete",
+              description: "Voice pattern data has been successfully analyzed.",
+            });
+          } catch (err) {
+            const errorMessage = err instanceof Error ? err.message : "An unknown error occurred.";
+            setError(errorMessage);
+            toast({
+              variant: "destructive",
+              title: "Analysis Failed",
+              description: errorMessage,
+            });
+          } finally {
+            setIsLoading(false);
+          }
+        };
+        // Stop all media tracks to turn off the mic indicator
+        stream.getTracks().forEach(track => track.stop());
+      };
+
+      mediaRecorderRef.current.start();
+      setIsRecording(true);
+    } catch (err) {
+       const errorMessage = err instanceof Error ? err.message : "Could not start recording.";
+       setError(errorMessage);
+       toast({ variant: "destructive", title: "Recording Error", description: errorMessage });
+    }
+  };
+
+  const stopRecording = () => {
+    if (mediaRecorderRef.current && mediaRecorderRef.current.state === "recording") {
+      mediaRecorderRef.current.stop();
+      setIsRecording(false);
+    }
+  };
+
+  const handleRecordButton = () => {
+    if (isRecording) {
+      stopRecording();
+    } else {
+      startRecording();
+    }
   };
   
   const getRiskColor = (level?: string) => {
@@ -75,32 +139,40 @@ export default function VoiceAnalysisPage() {
       <div className="grid md:grid-cols-2 gap-8 items-start">
         <Card className="shadow-lg">
           <CardHeader>
-            <CardTitle>Step 1: Provide Voice Sample</CardTitle>
-            <CardDescription>Record a short audio clip for analysis.</CardDescription>
+            <CardTitle>Step 1: Record Voice Sample</CardTitle>
+            <CardDescription>Record a short audio clip for analysis by holding the button.</CardDescription>
           </CardHeader>
           <CardContent>
             <div className="h-40 flex items-center justify-center bg-muted rounded-lg border-2 border-dashed mb-6">
-              <Waveform isAnimating={isRecording} />
+              <Waveform isAnimating={isRecording || isLoading} />
             </div>
-            <div className="flex gap-4">
-              <Button onClick={handleAnalyze} disabled={isLoading} className="w-full" size="lg">
-                {isLoading ? (
-                  <>
-                    <Loader2 className="mr-2 h-5 w-5 animate-spin" />
-                    Analyzing...
-                  </>
-                ) : (
-                  <>
-                    <Mic className="mr-2 h-5 w-5" />
-                    Start Recording & Analyze
-                  </>
-                )}
-              </Button>
-              <Button variant="outline" disabled={isLoading} className="w-full" size="lg">
-                <Upload className="mr-2 h-5 w-5" />
-                Upload File (Simulated)
-              </Button>
-            </div>
+             { hasMicPermission === false && (
+                <Alert variant="destructive" className="mb-4">
+                  <AlertCircle className="h-4 w-4" />
+                  <AlertTitle>Microphone Access Required</AlertTitle>
+                  <AlertDescription>
+                    Please allow microphone access to use this feature.
+                  </AlertDescription>
+                </Alert>
+              )}
+            <Button onClick={handleRecordButton} disabled={isLoading || hasMicPermission === false} className="w-full" size="lg">
+              {isLoading ? (
+                <>
+                  <Loader2 className="mr-2 h-5 w-5 animate-spin" />
+                  Analyzing...
+                </>
+              ) : isRecording ? (
+                <>
+                  <Square className="mr-2 h-5 w-5" />
+                  Stop Recording
+                </>
+              ) : (
+                <>
+                  <Mic className="mr-2 h-5 w-5" />
+                  Start Recording
+                </>
+              )}
+            </Button>
           </CardContent>
         </Card>
 
